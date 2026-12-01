@@ -524,4 +524,305 @@ function acceptSayMore(){const m=modal,c=current();if(!m||m.phase!=='review'||c?
 function chooseDesignLanguage(el,value){document.getElementById("lang").value=value;s.tempProfile.language=value;document.querySelectorAll(".language-tile").forEach(b=>b.classList.toggle("chosen",b===el));}
 function linkedTerms(value, glossary){const terms=(Array.isArray(glossary)?glossary:[]).filter(t=>typeof t.term==='string'&&t.term.trim()&&t.definition);const raw=cleanAIText(value);if(!terms.length)return esc(raw);const escaped=terms.map(t=>t.term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).sort((a,b)=>b.length-a.length);const re=new RegExp('('+escaped.join('|')+')','giu');return raw.split(re).map(part=>{const t=terms.find(x=>x.term.toLowerCase()===part.toLowerCase());return t?`<button type="button" style="border:0;background:none;color:inherit;text-decoration:underline dotted;padding:0;font:inherit;cursor:pointer" onclick="this.nextElementSibling.hidden=!this.nextElementSibling.hidden" aria-label="${esc(t.term)} definition">${esc(part)}</button><span hidden style="background:#e7e5e0;padding:4px 7px" class="inline-definition">${esc(t.definition)}</span>`:esc(part)}).join('');}
 function showSavedDocument(){const c=current();if(!c?.imageName&&!c?.image)return;const section=document.createElement('details');section.className='card saved-document';const valid=typeof c.image==='string'&&/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(c.image);section.innerHTML=`<summary style="cursor:pointer;font-weight:750">${c.photoKind==='document'?'Uploaded document':'Uploaded image'}</summary>${valid?`<p class="muted">${esc(c.imageName||'Uploaded image')}</p><img alt="Original uploaded document" src="${esc(c.image)}" style="display:block;width:100%;height:auto;cursor:zoom-in" onclick="this.style.cursor=this.style.cursor==='zoom-in'?'zoom-out':'zoom-in';this.style.width=this.style.width==='100%'?'auto':'100%';this.parentElement.style.overflow='auto'"> <p class="source-note">Saved in this browser. Tap the image to inspect it at its stored size.</p>`:'<p class="muted">The original image was not retained by the earlier version. Start a new case to upload it again.</p>'}`;const anchor=app.querySelector('.tabs')||app.querySelector('.row:has(h1)');if(anchor)anchor.after(section);else app.prepend(section);}
+
+// --- Guided summary, archive flow, and three-tab navigation integration ---
+// These declarations are intentionally last: the source contains legacy implementations
+// above, and function declaration hoisting makes this the effective UI integration layer.
+function nav(){
+  const c=current();
+  const active=s.screen==='archived'||(s.screen==='case'&&c?.archived)
+    ?'archived'
+    :s.screen==='profile'||s.screen==='settings'?'profile':'home';
+  const icon=(name)=>name==='home'
+    ?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v9h13v-9M9.5 19v-5h5v5"/></svg>'
+    :name==='archived'
+      ?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v12H4zM3 4h18v3H3zM9 11h6"/></svg>'
+      :'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.1-6 7-6s6.2 2 7 6"/></svg>';
+  return `<nav class="nav" aria-label="Primary navigation">
+    ${[['home','Home'],['archived','Archived'],['profile','Profile']].map(([screen,label])=>`<button type="button" class="${active===screen?'active':''}" ${active===screen?'aria-current="page"':''} onclick="go('${screen}')">${icon(screen)}<span>${label}</span></button>`).join('')}
+  </nav>`;
+}
+
+function profile(){
+  return settings()
+    .replace('<h1 class="h1">Preferences</h1>','<h1 class="h1">Profile</h1>')
+    .replace('Update how Um, Actually? tailors your experience.','Manage your preferences and optional AI connection.');
+}
+
+function render(){
+  if(s.screen!=='case'&&drawerOpen){drawerOpen=false;document.getElementById('questionsDrawer')?.remove();}
+  let out=header();
+  if(s.screen==='onboard')out+=onboard();
+  if(s.screen==='home')out+=home();
+  if(s.screen==='archived')out+=archived();
+  if(s.screen==='profile'||s.screen==='settings')out+=profile();
+  if(s.screen==='intake')out+=intake();
+  if(s.screen==='case')out+=caseView();
+  if(s.screen!=='onboard')out+=nav();
+  app.dataset.screen=s.screen;
+  app.innerHTML=out;
+  renderModal();
+}
+
+function caseCounts(c){
+  ensure(c);
+  const opts=optionData(c),idx=Math.min(c.selectedOption||0,Math.max(0,opts.length-1));
+  const steps=Array.isArray(opts[idx]?.steps)?opts[idx].steps:[];
+  const checked=c.checks?.[idx]||{};
+  const done=steps.filter((_,i)=>!!checked[i]).length;
+  return {opts,idx,steps,done,total:steps.length};
+}
+
+function caseCard(c,{archivedView=false}={}){
+  const {opts,idx,done,total}=caseCounts(c);
+  const complete=total>0&&done===total;
+  const status=archivedView?'Archived':complete?'Completed':c.stage==='intake'?'Draft':'In progress';
+  const statusClass=archivedView?'status-archived':complete?'status-completed':c.stage==='intake'?'status-draft':'status-progress';
+  const excerpt=cleanAIText(c.ai?.summary||c.description||c.imageName||'Uploaded document');
+  return `<article class="card case-card">
+    <button class="case-open" type="button" onclick="openCase('${c.id}')" aria-label="Open ${esc(c.title)}">
+      <span class="tag ${statusClass}">${status}</span>
+      <h3>${esc(c.title)}</h3>
+      <span class="muted">${esc(c.date)} · ${esc(c.state)}</span>
+      <span class="case-excerpt">${esc(excerpt.slice(0,145))}${excerpt.length>145?'…':''}</span>
+      ${total?`<span class="case-plan">${esc(cleanAIText(opts[idx]?.name||'Selected plan'))}</span><span class="case-progress"><span style="width:${Math.round(done/total*100)}%"></span></span><span class="muted">${done} of ${total} steps complete</span>`:''}
+    </button>
+    <div class="case-actions">
+      <button class="btn tiny ghost" onclick="renameCase('${c.id}')">Rename</button>
+      ${archivedView?`<button class="btn tiny secondary" onclick="restoreCase('${c.id}')">Restore to Home</button>`:`<button class="btn tiny ghost danger" onclick="deleteSavedCase('${c.id}')">Delete</button>`}
+    </div>
+  </article>`;
+}
+
+function home(){
+  const active=s.cases.filter(c=>!c.archived);
+  return `<h1 class="h1">Your active problems</h1>
+    <p class="sub">Pick up where you left off or start a new driving-law question.</p>
+    <button class="btn new-problem" onclick="startNew()"><span>Add a new<br>problem</span><span class="new-plus" aria-hidden="true">＋</span></button>
+    <div class="section">Active · ${active.length}</div>
+    ${active.length?active.map(c=>caseCard(c)).join(''):'<div class="empty"><span aria-hidden="true">○</span><p>No active problems. Start a new one or restore a problem from Archived.</p></div>'}`;
+}
+
+function archived(){
+  const items=s.cases.filter(c=>!!c.archived);
+  return `<h1 class="h1">Archived problems</h1>
+    <p class="sub">Completed problems stay here with their conversations, choices, and checklist progress.</p>
+    <div class="section">Archived · ${items.length}</div>
+    ${items.length?items.map(c=>caseCard(c,{archivedView:true})).join(''):'<div class="empty"><span aria-hidden="true">□</span><p>Nothing archived yet. You can archive a problem after completing its checklist.</p></div>'}`;
+}
+
+function restoreCase(id){
+  const c=s.cases.find(x=>x.id===id);if(!c)return;
+  c.archived=false;delete c.archivedAt;
+  if(s.screen==='case'){s.active=null;s.screen='home';s.caseOrigin='home';}
+  persist();render();
+}
+
+function archiveCase(id){
+  const c=s.cases.find(x=>x.id===id);if(!c)return;
+  c.archived=true;c.archivedAt=new Date().toISOString();s.active=null;s.screen='archived';persist();render();
+}
+
+function keepCaseOnHome(){
+  const c=current();if(c){c.archived=false;delete c.archivedAt;}
+  s.active=null;s.screen='home';persist();render();
+}
+
+function openCase(id){
+  s.active=id;
+  const c=current();if(!c)return go('home');
+  s.caseOrigin=c.archived?'archived':'home';
+  s.tab=c.stage==='steps'?'steps':c.stage==='options'?'options':'summary';
+  go('case');
+}
+
+function caseReturnScreen(c=current()){return c?.archived?'archived':(s.caseOrigin==='archived'?'archived':'home');}
+
+function caseView(){
+  const c=current();if(!c){s.screen='home';persist();return home();}
+  ensure(c);
+  const opts=optionData(c),idx=Math.min(c.selectedOption||0,Math.max(0,opts.length-1));
+  return `<button class="back" onclick="confirmLeave('${caseReturnScreen(c)}')">Back to ${caseReturnScreen(c)==='archived'?'Archived':'Home'}</button>
+    <div class="case-heading"><div><h1 class="h1">${esc(c.title)}</h1><p class="sub">${esc(c.state)} · ${esc(c.date)}</p></div>${s.tab==='summary'?'<button class="btn tiny ghost" onclick="editSituation()">Edit input</button>':''}</div>
+    <div class="tabs" role="tablist" aria-label="Problem sections">${[['summary','Summary'],['options','Options'],['steps','Steps']].map(([v,t],i)=>`<button role="tab" aria-selected="${s.tab===v}" class="${s.tab===v?'active':''}" onclick="setTab('${v}')"><span>${i+1}</span>${t}</button>`).join('')}</div>
+    ${s.tab==='summary'?summary(c):s.tab==='options'?options(c,opts):steps(c,opts[idx],idx)}`;
+}
+
+function summaryFingerprint(c){
+  const a=c.ai||{};
+  const source=JSON.stringify({description:c.description||'',incidentCity:c.incidentCity||'',incidentState:c.incidentState||c.state||'',incidentStreet:c.incidentStreet||'',incidentDate:c.incidentDate||'',photoObservations:c.photoObservations||'',generatedLanguage:c.generatedLanguage||'',summary:a.summary||'',mode:a.mode||'',keyFactors:a.keyFactors||[],potentialConsequences:a.potentialConsequences||[],details:a.details||[],practicalActions:a.practicalActions||[],examples:a.examples||[],glossary:a.glossary||[],sources:a.researchSources||a.sources||[]});
+  let hash=2166136261;
+  for(let i=0;i<source.length;i++){hash^=source.charCodeAt(i);hash=Math.imul(hash,16777619);}
+  return String(hash>>>0);
+}
+
+function ensureSummaryProgress(c){
+  const revision=summaryFingerprint(c);
+  let p=c.summaryProgress;
+  if(!p||typeof p!=='object'||Array.isArray(p))p=c.summaryProgress={current:0,acknowledged:[false,false,false],revision};
+  p.current=Number.isInteger(p.current)?Math.max(0,Math.min(2,p.current)):0;
+  p.acknowledged=Array.from({length:3},(_,i)=>!!p.acknowledged?.[i]);
+  if(p.revision!==revision){
+    const hadReview=p.acknowledged.some(Boolean);
+    Object.assign(p,{current:0,acknowledged:[false,false,false],revision,needsReview:hadReview,simpleOpen:false,simpleText:'',simpleNote:'',detailsOpen:false});
+    persist();
+  }
+  return p;
+}
+
+function setSummaryPart(part){
+  const c=current();if(!c)return;
+  ensureSummaryProgress(c).current=Math.max(0,Math.min(2,Number(part)||0));persist();render();
+}
+
+function acknowledgeSummary(part){
+  const c=current();if(!c)return;
+  const p=ensureSummaryProgress(c),idx=Math.max(0,Math.min(2,Number(part)||0));
+  p.acknowledged[idx]=true;p.current=Math.min(2,idx+1);
+  if(p.acknowledged.every(Boolean))p.needsReview=false;
+  persist();render();
+}
+
+function continueSummary(part){
+  const c=current();if(!c)return;
+  const p=ensureSummaryProgress(c);p.current=Math.min(2,Math.max(0,Number(part)||0)+1);persist();render();
+}
+
+function toggleSummaryDetails(){
+  const c=current();if(!c)return;
+  const p=ensureSummaryProgress(c);p.detailsOpen=!p.detailsOpen;persist();render();
+}
+
+function simpleFallback(c){
+  if(c.ai?.mode==='educational')return 'This is a learning question, not a finding about a ticket or incident. Focus on the basic rule, then check the official guidance for the place where you drive.';
+  if(/speed/i.test(c.description||''))return 'A notice may say you drove faster than an allowed speed. First check exactly what the notice alleges, who issued it, and what response choices it gives. The notice is an allegation, not this app\'s decision about what happened.';
+  if(/parking/i.test(c.description||''))return 'A parking agency may be saying a parking rule was broken. Compare the notice with the location, signs, permit, and photos. Then confirm the available responses directly with the agency on the notice.';
+  return 'Start with the facts you know: what happened, where it happened, and what any notice says. Then identify the responsible agency and verify its response choices. This app does not decide fault or whether a rule was broken.';
+}
+
+async function explainSimply(){
+  const c=current();if(!c)return;
+  const id=c.id,p=ensureSummaryProgress(c);
+  if(p.simpleText){p.simpleOpen=!p.simpleOpen;persist();render();return;}
+  p.simpleOpen=true;p.simpleBusy=true;persist();render();
+  try{
+    if(!apiKey||!c.ai?.summary){p.simpleText=simpleFallback(c);return;}
+    const result=await openRouter([
+      {role:'system',content:`Rewrite existing driving-law information in ${s.profile?.language||'English'} for a beginner. Use at most three short sentences and familiar words. Define one essential legal term in parentheses if needed. Preserve every uncertainty and distinction between allegation, user report, and verified fact. Do not add laws, facts, deadlines, fees, advice, or conclusions. Return plain text only.`},
+      {role:'user',content:JSON.stringify({summary:c.ai.summary,glossary:c.ai.glossary||[],keyFactors:c.ai.keyFactors||[]})}
+    ],0.1,false,true);
+    p.simpleText=result.trim()||simpleFallback(c);
+  }catch(e){
+    p.simpleText=simpleFallback(c);p.simpleNote='The live simplification was unavailable, so this shorter demo explanation is shown.';
+  }finally{
+    const latest=s.cases.find(x=>x.id===id);
+    if(latest?.summaryProgress){latest.summaryProgress.simpleBusy=false;persist();if(current()?.id===id)render();}
+  }
+}
+
+function savedDocumentMarkup(c){
+  if(!c.imageName&&!c.image)return '';
+  const valid=typeof c.image==='string'&&/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(c.image);
+  return `<details class="card compact-disclosure saved-document"><summary>${c.photoKind==='document'?'Uploaded document':'Uploaded image'}</summary>${valid?`<p class="muted">${esc(c.imageName||'Uploaded image')}</p><img alt="Original uploaded document" src="${esc(c.image)}"><p class="source-note">Saved in this browser. Open the image to review the original input.</p>`:'<p class="muted">The original image was not retained by the earlier version. Its saved text explanation remains below when available.</p>'}</details>`;
+}
+
+function guidedHeader(c,p){
+  const titles=c.ai?.mode==='educational'?['Your question','Plain explanation','What to do next']:['What happened?','What does this mean?','What should I check next?'];
+  return `<div class="guided-head"><div><span class="guided-kicker">${c.ai?.mode==='educational'?'Learning guide':'Guided summary'}</span><h2>${esc(titles[p.current])}</h2></div><strong>Part ${p.current+1} of 3</strong></div>
+    <div class="summary-meter" role="navigation" aria-label="Summary parts">${titles.map((title,i)=>`<button onclick="setSummaryPart(${i})" class="${p.current===i?'current':''} ${p.acknowledged[i]?'acknowledged':''}" ${p.current===i?'aria-current="step"':''}><span>${p.acknowledged[i]?'✓':i+1}</span><small>${esc(title)}</small></button>`).join('')}</div>`;
+}
+
+function summaryPartOne(c,p,a){
+  const location=[c.incidentCity,c.incidentState||c.state,c.incidentDate].filter(Boolean).join(' · ');
+  const userText=c.description||`You uploaded ${c.imageName?'an image':'information'} without a written description.`;
+  const interpretation=a?.summary||simpleFallback(c);
+  return `<div class="summary-part" role="tabpanel">
+    <p class="part-intro">Start with the facts you provided. AI-generated text is labeled separately so you can correct it.</p>
+    <div class="fact-block user-fact"><span class="source-label">User-provided</span><p>${esc(userText)}</p>${location?`<p class="muted">${esc(location)}</p>`:''}</div>
+    ${savedDocumentMarkup(c)}
+    ${c.photoObservations?`<div class="fact-block ai-fact"><span class="source-label">AI image interpretation · verify it</span><p>${aiText(c.photoObservations)}</p></div>`:''}
+    <div class="fact-block ai-fact"><span class="source-label">${a?'AI-generated restatement · verify it':'Demo interpretation · not verified'}</span><p>${a?linkedTerms(interpretation,a.glossary):esc(interpretation)}</p></div>
+    <button class="text-action add-details-action" onclick="openSayMore()">Add details and preview an updated summary</button>
+    <div class="check-in"><h3>Does this accurately describe your situation?</h3><p>You can keep going without confirming it.</p><div class="check-actions"><button class="btn" onclick="acknowledgeSummary(0)">Yes, that’s right</button><button class="btn ghost" onclick="editSituation()">Edit details</button></div><button class="text-action" onclick="continueSummary(0)">Continue without confirming</button></div>
+  </div>`;
+}
+
+function summaryPartTwo(c,p,a){
+  const explanation=a?(a.whatThisMeans||a.legalAnalysis||a.summary):simpleFallback(c);
+  const consequences=compactList(a?.potentialConsequences||[]);
+  return `<div class="summary-part" role="tabpanel">
+    <p class="part-intro">Here is the plain-language meaning. It explains possibilities and uncertainty; it does not decide fault or give legal advice.</p>
+    <div class="meaning-copy">${a?linkedTerms(explanation,a.glossary):esc(explanation)}</div>
+    ${p.simpleOpen?`<div class="simple-explanation" aria-live="polite"><span class="source-label">Simpler explanation</span>${p.simpleBusy?'<p>Preparing a shorter explanation…</p>':`<p>${aiText(p.simpleText||simpleFallback(c))}</p>${p.simpleNote?`<p class="source-note">${esc(p.simpleNote)}</p>`:''}`}</div>`:''}
+    ${a?compactTerms(c):glossarySection(c)}
+    ${consequences?`<details class="card compact-disclosure"><summary>Possible consequences · conditional</summary>${consequences}</details>`:''}
+    <div class="check-in"><h3>Does this explanation make sense?</h3><p>Choose the kind of help you want next.</p><div class="check-actions three"><button class="btn" onclick="acknowledgeSummary(1)">Got it</button><button class="btn ghost" onclick="explainSimply()">${p.simpleText&&p.simpleOpen?'Hide simple version':'Explain more simply'}</button><button class="btn ghost" onclick="openQuestions()">Ask a question</button></div><button class="text-action" onclick="continueSummary(1)">Continue without confirming</button></div>
+    <button class="back-part" onclick="setSummaryPart(0)">Review Part 1</button>
+  </div>`;
+}
+
+function summaryPartThree(c,p,a){
+  const factors=(a?.keyFactors||[]).map(f=>`<div class="factor"><div class="row"><b>${esc(f.factor)}</b><span class="tag">${esc(f.status||'Check')}</span></div><p>${esc(f.whyItMatters||'')}</p></div>`).join('');
+  const details=compactList(a?.details||[]);
+  const practical=compactList(a?.practicalActions||[]);
+  const examples=compactList(a?.examples||[]);
+  const next=a?.nextStepRationale||'Identify the responsible agency, compare its official instructions with your notice or situation, and verify any response date before acting.';
+  return `<div class="summary-part" role="tabpanel">
+    <p class="part-intro">Focus on facts that could change your choices, details that remain uncertain, and official places to verify them.</p>
+    ${compactSection(a?.mode==='educational'?'Useful actions':'Important facts and uncertainties',factors||details||practical||'<p class="legalcopy">Review the issuing agency, notice details, location, and any response instructions.</p>')}
+    ${compactSection('Most useful next check',`<p class="legalcopy">${esc(next)}</p>`)}
+    ${a?compactSources(c):sourceCards(c)}
+    ${p.detailsOpen?`<div class="further-details">${details&&factors?compactSection('Additional details to verify',details):''}${practical&&factors?compactSection('Practical actions',practical):''}${examples?compactSection('Examples',examples):''}${localContext(c)}</div>`:''}
+    <div class="check-in"><h3>${a?.mode==='educational'?'Ready to practice what you learned?':'Ready to compare your options?'}</h3><p>You can explore options whether or not you mark this part understood.</p><div class="check-actions three"><button class="btn" onclick="acknowledgeSummary(2)">Got it</button><button class="btn ghost" onclick="toggleSummaryDetails()">${p.detailsOpen?'Show less':'Explain further'}</button><button class="btn secondary" onclick="setTab('options')">Explore options</button></div></div>
+    <button class="back-part" onclick="setSummaryPart(1)">Review Part 2</button>
+  </div>`;
+}
+
+function guidedSummary(c){
+  const p=ensureSummaryProgress(c);
+  const a=c.researchUnavailable?null:c.ai;
+  return `<section class="guided-summary" aria-label="Guided summary">
+    ${guidedHeader(c,p)}
+    ${p.needsReview?'<div class="review-notice">Your facts or analysis changed. Review these parts again before relying on earlier acknowledgements.</div>':''}
+    ${c.researchUnavailable?`<div class="notice">${esc(c.researchNotice||'No approved official sources were returned.')} Unsupported legal conclusions are withheld; the earlier analysis remains saved.</div>`:a?.mode==='educational'?'<div class="notice">General driving education, not legal advice. Check official rules for your location.</div>':a?'<div class="notice">AI-generated information, not legal advice. Confirm rules and deadlines with the responsible agency.</div>':'<div class="notice">Illustrative demo content. No legal determination or photo analysis has been performed.</div>'}
+    ${p.current===0?summaryPartOne(c,p,a):p.current===1?summaryPartTwo(c,p,a):summaryPartThree(c,p,a)}
+  </section>`;
+}
+
+function aiSummary(c){return guidedSummary(c);}
+function learningSummary(c){return guidedSummary(c);}
+function summary(c){return guidedSummary(c);}
+
+function stepText(step){return cleanAIText(typeof step==='string'?step:(step?.title||step?.name||step?.step||'Checklist step'));}
+function stepDetail(step){return typeof step==='object'&&step?cleanAIText(step.detail||step.why||step.help||step.instructions||''):'';}
+
+function options(c,opts){
+  return `<section class="options-view"><h2>Compare your options</h2>
+    <p class="sub">These are possible paths, not recommendations. Confirm procedures, eligibility, and consequences with the responsible agency.</p>
+    ${opts.map((o,i)=>`<div class="option-details-card ${c.selectedOption===i?'selected':''}">
+      <button class="option" onclick="chooseOption(${i})" aria-pressed="${c.selectedOption===i}"><h3>${aiText(o.name)} ${c.selectedOption===i?'<span aria-label="selected">✓</span>':''}</h3><p>${aiText(o.why)}</p></button>
+      <div class="option-detail"><strong>Legal meaning</strong><p>${esc(o.legalMeaning||'The effect depends on the issuing agency and jurisdiction; confirm it before proceeding.')}</p><strong>Advantages</strong><ul>${(o.pros||['May help address the situation depending on the circumstances.']).map(v=>`<li>${esc(v)}</li>`).join('')}</ul>${formCards(o)}<strong>Disadvantages or risks</strong><ul>${(o.cons||['Check deadlines, costs, and consequences with the responsible agency.']).map(v=>`<li>${esc(v)}</li>`).join('')}</ul></div>
+    </div>`).join('')}
+    <div class="actions"><button class="btn ghost" onclick="setTab('summary')">Review summary</button><button class="btn" onclick="setTab('steps')">View selected steps</button></div>
+    <button class="btn secondary" style="margin-top:10px" onclick="confirmLeave('${caseReturnScreen(c)}')">Save &amp; exit</button>
+  </section>`;
+}
+
+function steps(c,opt,idx){
+  const items=Array.isArray(opt?.steps)?opt.steps:[];
+  const checked=c.checks[idx]||{},n=items.filter((_,i)=>!!checked[i]).length,total=items.length;
+  const next=items.findIndex((_,i)=>!checked[i]);
+  const complete=total>0&&n===total;
+  return `<section class="steps-view">
+    <div class="plan-selector"><label for="stepOption">Viewing steps for:</label><select id="stepOption" onchange="chooseOption(Number(this.value))">${optionData(c).map((o,i)=>`<option value="${i}" ${i===idx?'selected':''}>${esc(cleanAIText(o.name))}</option>`).join('')}</select></div>
+    <h2>Your action checklist</h2><p class="sub">Selected plan: <strong>${esc(cleanAIText(opt?.name||'Action plan'))}</strong></p>
+    ${formCards(opt||{})}
+    <div class="row progress-copy"><span>${n} of ${total} complete</span><span class="tag">${total?Math.round(n/total*100):0}%</span></div>
+    <div class="meter" role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}"><div style="width:${total?n/total*100:0}%"></div></div>
+    <div class="card checklist">${items.map((item,i)=>{const detail=stepDetail(item);return `<div class="checkrow ${i===next?'is-next':''}"><span class="step-number" aria-hidden="true">${i+1}</span><label><input type="checkbox" ${checked[i]?'checked':''} onchange="toggleStep(${idx},${i},this.checked)"><span>${esc(stepText(item))}</span></label>${detail?`<details><summary>More information</summary><p>${esc(detail)}</p></details>`:''}</div>`}).join('')||'<p class="muted">No checklist steps are available for this option.</p>'}</div>
+    ${complete?(c.archived?`<div class="completion-card"><span aria-hidden="true">✓</span><h3>Your checklist is complete!</h3><p>This problem is archived with its details and progress.</p><button class="btn secondary" onclick="restoreCase('${c.id}')">Restore to Home</button></div>`:`<div class="completion-card"><span aria-hidden="true">✓</span><h3>Your checklist is complete!</h3><p>Would you like to archive this problem for future reference?</p><div class="check-actions"><button class="btn" onclick="archiveCase('${c.id}')">Archive problem</button><button class="btn ghost" onclick="keepCaseOnHome()">Keep on Home</button></div></div>`):next>=0?`<div class="next-step-note">Next up: ${esc(stepText(items[next]))}</div>`:''}
+    <div class="actions"><button class="btn ghost" onclick="setTab('options')">Review options</button><button class="btn" onclick="confirmLeave('${caseReturnScreen(c)}')">Save &amp; exit</button></div>
+  </section>`;
+}
+
 render();
