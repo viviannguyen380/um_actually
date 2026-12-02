@@ -41,6 +41,7 @@ function createHarness(sharedLocal = new Map(), sharedSession = new Map()) {
     createElement() {
       return {
         className: '', innerHTML: '', remove() {},
+        setAttribute() {},
         querySelector() { return { scrollTop: 0, scrollHeight: 0 }; },
       };
     },
@@ -164,6 +165,23 @@ function createHarness(sharedLocal = new Map(), sharedSession = new Map()) {
   assert.equal(reloaded.run('current().summaryProgress.needsReview'), true);
   assert.equal(reloaded.run('current().chat[0].content'), 'Saved question');
   assert.equal(reloaded.run('current().checks[1][0]'), true);
+
+  // A saved document and its field explorer share Part 1 of the guided summary.
+  reloaded.run(`Object.assign(current(), {
+    image: 'data:image/jpeg;base64,YQ==', imageName: 'notice.jpg', photoKind: 'document',
+    explorerFields: [
+      {label: 'Vehicle <type>', original: 'Car', explanation: 'The vehicle category.', x: 40, y: 25},
+      {label: 'Invalid marker', original: 'Car', explanation: '', x: 110, y: 50}
+    ]
+  });render()`);
+  assert.match(reloaded.app.innerHTML, /Uploaded document/);
+  assert.match(reloaded.app.innerHTML, /aria-label="Vehicle &lt;type&gt;"/);
+  assert.match(reloaded.app.innerHTML, /style="left:40%;top:25%"/);
+  assert.match(reloaded.app.innerHTML, /Correct field/);
+  assert.doesNotMatch(reloaded.app.innerHTML, /Invalid marker/);
+  reloaded.run(`current().photoKind='scene';render()`);
+  assert.match(reloaded.app.innerHTML, /Uploaded image/);
+  assert.doesNotMatch(reloaded.app.innerHTML, /explorer-marker/);
 
   // Core inline handlers used by the updated UI exist at runtime.
   for (const name of ['home','archived','profile','openCase','restoreCase','archiveCase','guidedSummary','acknowledgeSummary','explainSimply','options','steps']) {

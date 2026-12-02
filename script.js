@@ -108,26 +108,46 @@ function editSituation() {
   const c=current(); if(!c)return;
   modal={kind:'editSituation',id:c.id}; renderModal();
 }
-function openQuestions() { drawerOpen=true; renderDrawer(); }
-function closeQuestions() { drawerOpen=false; document.getElementById('questionsDrawer')?.remove(); }
-function renderDrawer() {
+let questionTrigger;
+let questionPageScroll;
+
+function openQuestions() {
+  if (drawerOpen) return;
+  drawerOpen = true;
+  questionTrigger = document.activeElement;
+  questionPageScroll = isMobileLayout() ? window.scrollY : null;
+  renderDrawer();
+  if (questionPageScroll !== null) window.scrollTo(0, 0);
+  document.getElementById('closeQuestionsButton')?.focus({preventScroll: true});
+}
+
+function closeQuestions() {
+  drawerOpen = false;
   document.getElementById('questionsDrawer')?.remove();
+  if (questionPageScroll != null && isMobileLayout()) window.scrollTo(0, questionPageScroll);
+  questionPageScroll = null;
+  questionTrigger?.focus({preventScroll: true});
+  questionTrigger = null;
+}
+function renderDrawer() {
   if(!drawerOpen)return;
   const c=current();if(!c)return;
   c.chat ||= [];
-  const host=document.querySelector('.shell');
-  const el=document.createElement('section');
+  const existing = document.getElementById('questionsDrawer');
+  const draftQuestion = document.getElementById('chatQuestion')?.value || '';
+  const el = existing || document.createElement('section');
   el.id='questionsDrawer';el.className='drawer';
-  el.innerHTML=`<div class="row"><h2>Questions & context</h2><button class="btn tiny ghost" style="width:auto" onclick="closeQuestions()">✕ Close</button></div>
+  el.setAttribute('aria-label','Questions and context');
+  el.innerHTML=`<div class="row"><h2>Questions & context</h2><button id="closeQuestionsButton" class="btn tiny ghost" onclick="closeQuestions()">Close</button></div>
     <p class="sub">Ask questions or add facts. The summary changes only when you press Update Summary.</p>
     <button class="btn secondary" ${drawerBusy?'disabled':''} onclick="clarifyCase()">Clarify my situation</button>${clarificationUI(c)}<div class="chatlog">${c.chat.map(m=>`<div class="bubble ${m.role==='user'?'user':'assistant'}">${esc(m.content)}</div>`).join('')||'<div class="info">What else would you like to know about your case?</div>'}</div>
     <label class="small" for="chatQuestion">Question or additional context</label>
-    <textarea id="chatQuestion" placeholder="e.g., I also have a photo of the parking sign..."></textarea>
+    <textarea id="chatQuestion" placeholder="e.g., I also have a photo of the parking sign...">${esc(draftQuestion)}</textarea>
     ${drawerBusy?'<div class="chat-wait" role="status"><span class="ai-spinner" aria-hidden="true"></span>Preparing your response…</div>':''}
     <button class="btn secondary" ${drawerBusy?'disabled':''} onclick="sendQuestion()">${drawerBusy?'Responding…':'Send question'}</button>
     <button class="btn" ${drawerBusy?'disabled':''} onclick="proposeChatEdit()">Review proposed context edit</button>
     <p class="source-note">Chat is saved with the case. Only explicit updates regenerate the analysis.</p>`;
-  host.appendChild(el);
+  if (!existing) document.querySelector('.shell').appendChild(el);
   el.querySelector('.chatlog').scrollTop=el.querySelector('.chatlog').scrollHeight;
 }
 function base_renderModal() {
@@ -185,6 +205,7 @@ async function openRouter(messages,temperature=0.2,research=true,allowMissingSou
 async function sendQuestion() {
   const c=current(), el=document.getElementById('chatQuestion');
   const question=el?.value.trim();if(!question||drawerBusy)return;
+  el.value = '';
   c.chat ||= [];c.chat.push({role:'user',content:question});
   persist();drawerBusy=true;renderDrawer();
   try {
@@ -376,7 +397,22 @@ function captureIncident(c) {
   }
 }
 const originalIntake=base_intake;
-function intake() {return `<button class="back" onclick="confirmLeave('home')">← Back to cases</button>${progress(0,3)}<h1 class="h1">Tell us what happened</h1><div class="field"><label>Upload a document or situation photo</label><div class="upload" style="min-height:155px;display:grid;place-content:center"><label style="cursor:pointer;font-size:36px" for="casePhoto">＋</label><input id="casePhoto" type="file" accept="image/*" onchange="uploadPhoto(this)"><div id="photoPreview">${s.draft.image?`<img src="${s.draft.image}" alt="Uploaded document">`:''}</div></div></div><div class="field"><label>Write about your problem</label><textarea id="caseDescription" style="min-height:155px" placeholder="Describe what happened…" oninput="s.draft.description=this.value">${esc(s.draft.description)}</textarea></div><p class="source-note">Remove personal identifiers before uploading. Photos and text are sent to your configured AI provider.</p><button class="btn" onclick="generateCase()">Continue to summary →</button>`;}
+function intake() {
+  return `<button class="back" onclick="confirmLeave('home')">Back to Home</button>
+    <h1 class="h1">Tell us what happened</h1>
+    <p class="sub">Describe your situation, add a photo, or do both.</p>
+    <div class="field">
+      <label for="caseDescription">What happened?</label>
+      <textarea id="caseDescription" rows="4" placeholder="Describe what happened…" oninput="s.draft.description=this.value">${esc(s.draft.description)}</textarea>
+    </div>
+    <div class="field">
+      <label for="casePhoto">Add a document or photo</label>
+      <input id="casePhoto" type="file" accept="image/*" aria-describedby="photoHint" onchange="uploadPhoto(this)">
+      <div id="photoPreview">${s.draft.image ? `<img src="${esc(s.draft.image)}" alt="Selected photo">` : ''}</div>
+      <p id="photoHint" class="source-note">Remove personal identifiers before uploading. Photos and text are sent to your configured AI provider.</p>
+    </div>
+    <button class="btn" onclick="generateCase()">Continue to summary</button>`;
+}
 async function generateCase() {
   const d=document.getElementById('caseDescription').value.trim();
   if(photoLoading){alert('Wait for the photo preview before continuing.');return;}if(!d&&!s.draft.image){alert('Please describe the situation or add a photo.');return;}
@@ -473,9 +509,9 @@ function renderModal() {
   if(modal?.kind==='sayMore'){renderSayMore();return;}
   if(modal?.kind==='editSituation') {
     const c=current();
-    mh.innerHTML=`<div class="modalback"><div class="modal editmodal"><h3>Edit input</h3>
+    mh.innerHTML=`<div class="modalback"><div class="modal editmodal" role="dialog" aria-modal="true" aria-labelledby="editInputHeading"><h3 id="editInputHeading">Edit input</h3>
       <p>Edit your written description and regenerate your summary, options and steps.</p>
-      <div class="field"><label>Write about your problem</label><textarea id="revisedSituation" style="min-height:110px">${esc(c.description)}</textarea></div>
+      <div class="field"><label for="revisedSituation">Write about your problem</label><textarea id="revisedSituation" style="min-height:110px">${esc(c.description)}</textarea></div>
       <div class="actions"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveSituation()">Save & update</button></div>
     </div></div>`;return;
   }
@@ -548,8 +584,17 @@ function profile(){
     .replace('Update how Um, Actually? tailors your experience.','Manage your preferences and optional AI connection.');
 }
 
+const mobileLayout = '(max-width: 800px), (max-height: 520px) and (orientation: landscape) and (pointer: coarse)';
+let renderedView = '';
+
+function isMobileLayout() {
+  return typeof window !== 'undefined' && window.matchMedia(mobileLayout).matches;
+}
+
 function render(){
-  if(s.screen!=='case'&&drawerOpen){drawerOpen=false;document.getElementById('questionsDrawer')?.remove();}
+  if(s.screen!=='case'&&drawerOpen)closeQuestions();
+  const active = document.activeElement;
+  const activeControl = active && app.contains(active) ? active : null;
   let out=header();
   if(s.screen==='onboard')out+=onboard();
   if(s.screen==='home')out+=home();
@@ -559,8 +604,31 @@ function render(){
   if(s.screen==='case')out+=caseView();
   if(s.screen!=='onboard')out+=nav();
   app.dataset.screen=s.screen;
+  const view = s.screen === 'case'
+    ? `case:${s.active}:${s.tab}:${s.tab === 'summary' ? current()?.summaryProgress?.current : ''}`
+    : s.screen === 'onboard' ? 'onboard:' + s.onboardStep : s.screen;
+  const changedView = renderedView !== view;
+  const hadView = Boolean(renderedView);
+  renderedView = view;
   app.innerHTML=out;
   renderModal();
+  if (changedView) {
+    app.scrollTop = 0;
+    if (isMobileLayout()) window.scrollTo(0, 0);
+    if (hadView && !modal && !drawerOpen) {
+      const heading = app.querySelector('.guided-head h2, .options-view h2, .steps-view h2') || app.querySelector('h1');
+      heading?.setAttribute('tabindex', '-1');
+      heading?.focus({preventScroll: true});
+    }
+  } else if (activeControl && !modal) {
+    const replacement = activeControl.id
+      ? document.getElementById(activeControl.id)
+      : [...app.querySelectorAll('[onclick], [onchange]')].find(control =>
+        control.tagName === activeControl.tagName
+        && control.getAttribute('onchange') === activeControl.getAttribute('onchange')
+        && control.getAttribute('onclick') === activeControl.getAttribute('onclick'));
+    replacement?.focus({preventScroll: true});
+  }
 }
 
 function caseCounts(c){
@@ -925,6 +993,17 @@ function editExplorer(index) {
   field.explanation = 'Field text corrected by you. Regenerate fields to get a new explanation.';
   persist();
   selectExplorer(index);
+}
+
+if (typeof window !== 'undefined' && window.visualViewport) {
+  const viewport = window.visualViewport;
+  const updateOverlayViewport = () => {
+    document.documentElement.style.setProperty('--overlay-height', viewport.height + 'px');
+    document.documentElement.style.setProperty('--overlay-top', viewport.offsetTop + 'px');
+  };
+  viewport.addEventListener('resize', updateOverlayViewport);
+  viewport.addEventListener('scroll', updateOverlayViewport);
+  updateOverlayViewport();
 }
 
 render();
