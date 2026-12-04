@@ -1,5 +1,6 @@
 Um, Actually! Your handheld law helper.
 Prompts can be found in script.js.
+To insert key: open the app as normal, click preferences, enter the key in the field below, then save.
 
 Line	Prompt purpose
 195	Mandatory research using approved official sources
