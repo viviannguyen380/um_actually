@@ -1,16 +1,19 @@
 Um, Actually! Your handheld law helper.
 Prompts can be found in script.js.
+
 To insert key: open the app as normal, click preferences, enter the key in the field below, then save.
 
+Prompts can be found on the following:
+
 Line	Prompt purpose
-195	Mandatory research using approved official sources
-215	Driving-law explanation and analysis requirements
-258	Image classification and document interpretation
-267	Translation into preferred language
-273	Automatic case title generation
-342–343	Main case analysis and legal guidance
-549	Clarifying questions
-550	Revising situation descriptions
-553	API connection test
-783	Simplifying explanations
-907–908	Document field extraction and numbered image markers
+235	Mandatory research using approved official sources
+255, 321–381	Driving-law explanation and analysis requirements
+298	Image classification and document interpretation
+307	Translation into preferred language
+313	Automatic case title generation
+321–386	Main case analysis and legal guidance
+591	Clarifying questions
+592	Revising situation descriptions
+595	API connection test
+847–862	Simplifying explanations (prompt at 854–856)
+966–1005	Document field extraction (prompt at 978–984); numbered image markers are rendered around 950–957
