@@ -1,8 +1,11 @@
 Um, Actually! Your handheld law helper.
 Prompts can be found in script.js.
 
-To insert key: open the app as normal, click preferences, enter the key in the field below, then save.
-It is done this way so we can insert the key when opening the app on a cell phone as well as desktop (both are supported). 
+To insert key: 
+1. Open the app's html
+2. Click preferences, then enter the key in the field below.
+3. Click Save and Return.
+Note the key is insertion is done this way so we can insert the key when opening the app on a cell phone as well as desktop (both are supported). 
 
 Prompts can be found on the following:
 
